@@ -64,9 +64,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ubuntu-cargo-${{ matrix.name }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ubuntu-cargo-${{ matrix.name }}-
+          # Exact match only: cargo doesn't rebuild whisper-rs-sys when build env
+          # (e.g. SOURCE_DATE_EPOCH) changes, so a workflow edit must start fresh.
+          key: ubuntu-cargo-${{ matrix.name }}-${{ hashFiles('**/Cargo.lock', '.github/workflows/release.yml') }}
       
       - name: Build
         run: cargo build --release -p vyped -p vypec ${{ matrix.extra_flags }} --features ${{ matrix.features }}
@@ -128,9 +128,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: arch-cargo-${{ matrix.name }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            arch-cargo-${{ matrix.name }}-
+          # Exact match only: cargo doesn't rebuild whisper-rs-sys when build env
+          # (e.g. SOURCE_DATE_EPOCH) changes, so a workflow edit must start fresh.
+          key: arch-cargo-${{ matrix.name }}-${{ hashFiles('**/Cargo.lock', '.github/workflows/release.yml') }}
       
       - name: Build
         run: cargo build --release -p vyped -p vypec ${{ matrix.extra_flags }} --features ${{ matrix.features }}
