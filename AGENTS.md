@@ -81,7 +81,7 @@ systemctl --user restart $VARIANT
 journalctl --user -u $VARIANT -f
 ```
 
-Each unit builds and runs `target/release/vyped -s large -k F9` with its respective backend.
+Each unit builds and runs `target/release/vyped -s turbo -k F9` with its respective backend.
 
 ### Production Service (install.sh)
 

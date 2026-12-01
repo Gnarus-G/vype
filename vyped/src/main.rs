@@ -42,7 +42,7 @@ struct Args {
     #[arg(short = 'm', long = "model", value_name = "PATH")]
     model: Option<String>,
 
-    #[arg(short = 's', long = "model-size", default_value = "medium", value_name = "SIZE", value_parser = ["tiny", "base", "small", "medium", "large"])]
+    #[arg(short = 's', long = "model-size", default_value = "medium", value_name = "SIZE", value_parser = ["tiny", "base", "small", "medium", "large", "turbo"])]
     model_size: String,
 
     #[arg(

@@ -57,6 +57,8 @@ detect_gpu() {
 
 VERSION="${1:-$(get_latest_release)}"
 GPU_BACKEND=$(detect_gpu)
+# turbo needs a GPU to be fast; medium is the better CPU default.
+MODEL_SIZE=$([ "$GPU_BACKEND" = cpu ] && echo medium || echo turbo)
 DISTRO="${VYPE_DISTRO:-$(detect_distro)}"
 ARCH="x86_64"
 
@@ -96,7 +98,7 @@ StartLimitIntervalSec=60
 
 [Service]
 Type=simple
-ExecStart=/bin/sh -c 'export DISPLAY="\${DISPLAY:-:0}"; if [ -z "\$XAUTHORITY" ] || [ ! -r "\$XAUTHORITY" ]; then for c in /tmp/xauth_* "\$HOME/.Xauthority" "\$XDG_RUNTIME_DIR/Xauthority"; do [ -r "\$c" ] && export XAUTHORITY="\$c" && break; done; fi; exec $INSTALL_DIR_ABS/vyped -s medium -k F9'
+ExecStart=/bin/sh -c 'export DISPLAY="\${DISPLAY:-:0}"; if [ -z "\$XAUTHORITY" ] || [ ! -r "\$XAUTHORITY" ]; then for c in /tmp/xauth_* "\$HOME/.Xauthority" "\$XDG_RUNTIME_DIR/Xauthority"; do [ -r "\$c" ] && export XAUTHORITY="\$c" && break; done; fi; exec $INSTALL_DIR_ABS/vyped -s $MODEL_SIZE -k F9'
 Restart=on-failure
 RestartSec=5
 

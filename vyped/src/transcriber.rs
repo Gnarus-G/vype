@@ -8,7 +8,9 @@ pub struct WhisperTranscriber {
 
 impl WhisperTranscriber {
     pub fn new(model_path: &str, language: &str) -> Result<Self> {
-        let ctx_params = WhisperContextParameters::default();
+        let mut ctx_params = WhisperContextParameters::default();
+        // Faster on GPU backends; measured ~20-25% slower on the CPU backend.
+        ctx_params.flash_attn(!cfg!(feature = "cpu"));
         let ctx = WhisperContext::new_with_params(model_path, ctx_params)
             .map_err(|e| anyhow::anyhow!("Failed to load model: {}", e))?;
         Ok(Self {

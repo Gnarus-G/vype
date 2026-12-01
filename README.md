@@ -101,7 +101,7 @@ Usage: vyped [OPTIONS]
 
 Options:
   -m, --model <PATH>       Custom model path (auto-downloads to ~/.config/vype/)
-  -s, --model-size <SIZE>  Model size: tiny, base, small, medium, large (default: small)
+  -s, --model-size <SIZE>  Model size: tiny, base, small, medium, large, turbo (default: medium)
   -k, --key <KEY>          PTT key: F1-F12 (default: F9)
   -l, --language <LANG>    Transcription language (default: en)
   -d, --max-duration <SEC> Max recording duration in seconds (default: 30)
@@ -117,6 +117,7 @@ Options:
 | small  | 466 MB     | Good    | Medium  |
 | medium | 1.5 GB     | Better  | Slower  |
 | large  | 2.9 GB     | Best    | Slowest |
+| turbo  | 874 MB     | Near large | Fast (large-v3-turbo, q8_0) |
 
 ### Examples
 
