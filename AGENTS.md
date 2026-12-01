@@ -49,6 +49,10 @@ cargo run -p vypec -- stop
 - **Message**: `PttEvent` (StartRecording, StopRecording, PartialTranscribe, ToggleRecording)
 - **Direction**: vypec → vyped
 
+### Wayland
+
+When `WAYLAND_DISPLAY` is set, vyped types via `wtype` (must be installed) and skips the rdev key listener. The PTT key comes from compositor binds that run `vypec start` on press and `vypec stop` on release; see README "Wayland (Hyprland)". Build the client with `cargo build -r -p vypec`.
+
 ## Systemd Services
 
 ### vype-dev-cuda.service / vype-dev-vulkan.service

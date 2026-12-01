@@ -1,25 +1,26 @@
 use anyhow::Result;
 use clap::Parser;
 use iceoryx2::prelude::*;
-use libxdo::XDo;
 use log::{error, info};
 use rdev::{EventType, Key, listen};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use std::time::Instant;
+use vype_shared::TypingState;
 use vype_shared::{AppConfig, PttConfig, PttEvent, PttEventType};
-use vype_shared::{KeyOp, TypingState};
 
 mod audio;
 mod model;
 mod resample;
 mod transcriber;
+mod typer;
 
 use audio::CpalAudioSource;
 use model::get_model_path;
 use resample::resample_to_16khz_mono;
 use transcriber::WhisperTranscriber;
+use typer::Typer;
 
 #[cfg(all(feature = "cpu", any(feature = "cuda", feature = "vulkan")))]
 compile_error!(
@@ -123,47 +124,11 @@ fn notify(title: &str, body: &str) {
     }
 }
 
-fn execute_key_op(xdo: &XDo, op: &KeyOp) -> Result<()> {
-    match op {
-        KeyOp::Backspace(n) => {
-            for _ in 0..*n {
-                xdo.send_keysequence("BackSpace", 0)?;
-            }
-        }
-        KeyOp::Delete(n) => {
-            for _ in 0..*n {
-                xdo.send_keysequence("Delete", 0)?;
-            }
-        }
-        KeyOp::Type(c) => {
-            xdo.enter_text(&c.to_string(), 0)?;
-        }
-        KeyOp::Left(n) => {
-            for _ in 0..*n {
-                xdo.send_keysequence("Left", 0)?;
-            }
-        }
-        KeyOp::Right(n) => {
-            for _ in 0..*n {
-                xdo.send_keysequence("Right", 0)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-fn execute_ops(xdo: &XDo, ops: &[KeyOp]) -> Result<()> {
-    for op in ops {
-        execute_key_op(xdo, op)?;
-    }
-    Ok(())
-}
-
 fn process_stop(
     typing_state: &mut TypingState,
     audio_source: &mut CpalAudioSource,
     transcriber: &WhisperTranscriber,
-    xdo: &XDo,
+    typer: &Typer,
 ) -> Result<()> {
     let samples = audio_source.stop();
     info!("Recording stopped. Samples: {}", samples.len());
@@ -190,7 +155,7 @@ fn process_stop(
             info!("Transcribed: {}", text);
             if !text.is_empty() {
                 let ops = typing_state.transition(&text);
-                execute_ops(xdo, &ops)?;
+                typer.execute(&ops)?;
             }
         }
         Err(e) => {
@@ -206,7 +171,7 @@ fn process_partial(
     typing_state: &mut TypingState,
     audio_source: &mut CpalAudioSource,
     transcriber: &WhisperTranscriber,
-    xdo: &XDo,
+    typer: &Typer,
 ) -> Result<()> {
     let samples = audio_source.get_current_samples();
     if samples.is_empty() {
@@ -224,7 +189,7 @@ fn process_partial(
             if !text.is_empty() {
                 info!("Partial transcription: {}", text);
                 let ops = typing_state.transition(&text);
-                execute_ops(xdo, &ops)?;
+                typer.execute(&ops)?;
             }
         }
         Err(e) => error!("Partial transcription error: {}", e),
@@ -240,7 +205,7 @@ fn handle_control_msg(
     typing_state: &mut TypingState,
     audio_source: &mut CpalAudioSource,
     transcriber: &WhisperTranscriber,
-    xdo: &XDo,
+    typer: &Typer,
 ) -> Result<()> {
     match msg {
         ControlMsg::Start => {
@@ -257,20 +222,20 @@ fn handle_control_msg(
             if is_recording.load(Ordering::SeqCst) {
                 is_recording.store(false, Ordering::SeqCst);
                 *recording_started_at = None;
-                process_stop(typing_state, audio_source, transcriber, xdo)?;
+                process_stop(typing_state, audio_source, transcriber, typer)?;
                 notify("Vype", "Recording stopped");
             }
         }
         ControlMsg::Partial => {
             if is_recording.load(Ordering::SeqCst) {
-                process_partial(typing_state, audio_source, transcriber, xdo)?;
+                process_partial(typing_state, audio_source, transcriber, typer)?;
             }
         }
         ControlMsg::Toggle => {
             if is_recording.load(Ordering::SeqCst) {
                 is_recording.store(false, Ordering::SeqCst);
                 *recording_started_at = None;
-                process_stop(typing_state, audio_source, transcriber, xdo)?;
+                process_stop(typing_state, audio_source, transcriber, typer)?;
                 notify("Vype", "Recording stopped");
             } else {
                 is_recording.store(true, Ordering::SeqCst);
@@ -284,6 +249,59 @@ fn handle_control_msg(
     }
 
     Ok(())
+}
+
+/// Polls the IPC subscriber on its own thread so vypec commands are received
+/// while the main loop is busy transcribing. vypec exits ~75ms after sending,
+/// and a sample not received by then is lost.
+fn spawn_ipc_listener(
+    control_tx: std::sync::mpsc::Sender<ControlMsg>,
+    running: Arc<AtomicBool>,
+) -> Result<()> {
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<()>>();
+    std::thread::spawn(move || {
+        // iceoryx2 `ipc` ports are not Send, so they are created on this thread.
+        let setup = || -> Result<_> {
+            let node = NodeBuilder::new()
+                .name(&"vyped".try_into()?)
+                .create::<ipc::Service>()?;
+            let service = node
+                .service_builder(&"vype/ptt_events".try_into()?)
+                .publish_subscribe::<PttEvent>()
+                .max_publishers(8)
+                .max_subscribers(4)
+                .open_or_create()?;
+            let subscriber = service.subscriber_builder().create()?;
+            Ok((node, service, subscriber))
+        };
+        let (_node, _service, subscriber) = match setup() {
+            Ok(ports) => {
+                let _ = ready_tx.send(Ok(()));
+                ports
+            }
+            Err(e) => {
+                let _ = ready_tx.send(Err(e));
+                return;
+            }
+        };
+
+        while running.load(Ordering::SeqCst) {
+            loop {
+                match subscriber.receive() {
+                    Ok(Some(sample)) => {
+                        let _ = control_tx.send(sample.event_type.into());
+                    }
+                    Ok(None) => break,
+                    Err(e) => {
+                        error!("IPC receive failed: {:?}", e);
+                        std::process::exit(1);
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
+    ready_rx.recv()?
 }
 
 fn main() -> Result<()> {
@@ -326,57 +344,55 @@ fn main() -> Result<()> {
         running_for_ctrlc.store(false, Ordering::SeqCst);
     })?;
 
-    let (mut audio_source, transcriber, xdo) = {
+    // Before the model load, so a missing typer fails fast under systemd restarts.
+    let typer = Typer::detect()?;
+    info!("Typing backend: {}", typer.name());
+
+    let (mut audio_source, transcriber) = {
         let model_path = get_model_path(config.model.as_deref(), Some(&config.model_size))?;
         let model_path_str = model_path
             .to_str()
             .ok_or_else(|| anyhow::anyhow!("model path contains invalid UTF-8"))?;
         let audio_source = CpalAudioSource::new()?;
         let transcriber = WhisperTranscriber::new(model_path_str, &config.language)?;
-        let xdo = XDo::new(None)?;
-        (audio_source, transcriber, xdo)
+        (audio_source, transcriber)
     };
 
     let mut typing_state = TypingState::new();
     let mut recording_started_at: Option<Instant> = None;
     let max_recording_duration = Duration::from_secs(config.ptt.max_duration);
 
-    let node = NodeBuilder::new()
-        .name(&"vyped".try_into()?)
-        .create::<ipc::Service>()?;
-
-    let ptt_service = node
-        .service_builder(&"vype/ptt_events".try_into()?)
-        .publish_subscribe::<PttEvent>()
-        .max_publishers(8)
-        .max_subscribers(4)
-        .open_or_create()?;
-
-    let ptt_subscriber = ptt_service.subscriber_builder().create()?;
-
     let (control_tx, control_rx) = std::sync::mpsc::channel::<ControlMsg>();
 
-    let key = parse_ptt_key(&config.ptt.key);
-    let key_tx = control_tx.clone();
-    std::thread::spawn(move || {
-        let key_down = Arc::new(AtomicBool::new(false));
-        let key_down_cb = key_down.clone();
-        if let Err(e) = listen(move |event| match event.event_type {
-            EventType::KeyPress(k) if k == key => {
-                if !key_down_cb.swap(true, Ordering::SeqCst) {
-                    let _ = key_tx.send(ControlMsg::Start);
+    spawn_ipc_listener(control_tx.clone(), running.clone())?;
+
+    if typer::wayland_session() {
+        info!(
+            "Wayland session: PTT key is not captured; bind it in the compositor to `vypec start`/`vypec stop`"
+        );
+    } else {
+        let key = parse_ptt_key(&config.ptt.key);
+        let key_tx = control_tx.clone();
+        std::thread::spawn(move || {
+            let key_down = Arc::new(AtomicBool::new(false));
+            let key_down_cb = key_down.clone();
+            if let Err(e) = listen(move |event| match event.event_type {
+                EventType::KeyPress(k) if k == key => {
+                    if !key_down_cb.swap(true, Ordering::SeqCst) {
+                        let _ = key_tx.send(ControlMsg::Start);
+                    }
                 }
-            }
-            EventType::KeyRelease(k) if k == key => {
-                if key_down_cb.swap(false, Ordering::SeqCst) {
-                    let _ = key_tx.send(ControlMsg::Stop);
+                EventType::KeyRelease(k) if k == key => {
+                    if key_down_cb.swap(false, Ordering::SeqCst) {
+                        let _ = key_tx.send(ControlMsg::Stop);
+                    }
                 }
+                _ => {}
+            }) {
+                error!("Keyboard listener failed: {:?}", e);
             }
-            _ => {}
-        }) {
-            error!("Keyboard listener failed: {:?}", e);
-        }
-    });
+        });
+    }
 
     let timer_tx = control_tx.clone();
     let recording_for_timer = is_recording.clone();
@@ -394,11 +410,6 @@ fn main() -> Result<()> {
     info!("Listening for PTT key and IPC control events...");
 
     while running.load(Ordering::SeqCst) {
-        while let Some(sample) = ptt_subscriber.receive()? {
-            let msg: ControlMsg = sample.event_type.into();
-            let _ = control_tx.send(msg);
-        }
-
         while let Ok(msg) = control_rx.try_recv() {
             if let Err(e) = handle_control_msg(
                 msg,
@@ -407,7 +418,7 @@ fn main() -> Result<()> {
                 &mut typing_state,
                 &mut audio_source,
                 &transcriber,
-                &xdo,
+                &typer,
             ) {
                 error!("Failed to process control message: {}", e);
             }
@@ -425,7 +436,7 @@ fn main() -> Result<()> {
                 &mut typing_state,
                 &mut audio_source,
                 &transcriber,
-                &xdo,
+                &typer,
             ) {
                 error!("Failed to process max-duration stop: {}", e);
             }

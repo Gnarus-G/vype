@@ -36,6 +36,8 @@ sudo pacman -S xdotool vulkan-tools
 sudo apt install libxdo-dev libvulkan1
 ```
 
+**Wayland sessions** also need [`wtype`](https://github.com/atx/wtype) (`sudo apt install wtype` or `sudo pacman -S wtype`).
+
 ## Installation
 
 ### Quick Install
@@ -73,6 +75,24 @@ vypec partial
 - Hold configured key (default **F9**) to record, release to transcribe and type.
 - `vypec toggle` starts/stops recording in toggle mode.
 - Press **Ctrl+C** in daemon terminal to exit.
+
+### Wayland (Hyprland)
+
+When `WAYLAND_DISPLAY` is set, `vyped` types with `wtype` and does not listen for the PTT key, because X11 key capture cannot see native Wayland windows. Bind the key in the compositor to `vypec` instead. For Hyprland (`hyprland.conf`):
+
+```ini
+bind = , F9, exec, /path/to/vypec start
+bindrt = , F9, exec, /path/to/vypec stop
+```
+
+The release bind must be transparent (`t`): the keys `wtype` sends while F9 is held otherwise shadow it, and recording runs until the max duration.
+
+Or with a Lua config (`hyprland.lua`):
+
+```lua
+hl.bind("F9", hl.dsp.exec_cmd("/path/to/vypec start"))
+hl.bind("F9", hl.dsp.exec_cmd("/path/to/vypec stop"), { release = true, transparent = true })
+```
 
 ## CLI Options
 
