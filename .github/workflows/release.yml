@@ -9,6 +9,15 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # Makes ggml default GGML_NATIVE=OFF (portable AVX2 build). Otherwise it targets
+  # the CI host CPU (AVX-512/AMX) and release binaries die with SIGILL elsewhere.
+  # whisper-rs-sys passes only WHISPER_*/CMAKE_* vars to CMake, so GGML_NATIVE
+  # can't be set directly.
+  SOURCE_DATE_EPOCH: "0"
+  # Explicit CUDA targets (Turing through Hopper, plus PTX for newer GPUs):
+  # newer CUDA toolkits reject ggml's portable default list, which starts at
+  # compute_50. Ignored by non-CUDA builds.
+  CMAKE_CUDA_ARCHITECTURES: "75-real;80-real;86-real;89-real;90"
 
 jobs:
   build-ubuntu:
