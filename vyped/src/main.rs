@@ -17,7 +17,7 @@ mod transcriber;
 mod typer;
 
 use audio::CpalAudioSource;
-use model::get_model_path;
+use model::{get_model_path, load_prompt};
 use resample::resample_to_16khz_mono;
 use transcriber::WhisperTranscriber;
 use typer::Typer;
@@ -71,6 +71,10 @@ struct Args {
         value_name = "SECS"
     )]
     partial_interval: f64,
+
+    /// Vocabulary prompt file (default: ~/.config/vype/prompt.txt if present)
+    #[arg(long = "prompt-file", value_name = "PATH")]
+    prompt_file: Option<std::path::PathBuf>,
 
     #[arg(short = 'v', long = "verbose")]
     verbose: bool,
@@ -354,7 +358,16 @@ fn main() -> Result<()> {
             .to_str()
             .ok_or_else(|| anyhow::anyhow!("model path contains invalid UTF-8"))?;
         let audio_source = CpalAudioSource::new()?;
-        let transcriber = WhisperTranscriber::new(model_path_str, &config.language)?;
+        let prompt = load_prompt(args.prompt_file.as_deref())?;
+        match &prompt {
+            Some((path, text)) => info!("Vocabulary prompt from {:?}: {}", path, text),
+            None => info!("No vocabulary prompt"),
+        }
+        let transcriber = WhisperTranscriber::new(
+            model_path_str,
+            &config.language,
+            prompt.as_ref().map(|(_, text)| text.as_str()),
+        )?;
         (audio_source, transcriber)
     };
 

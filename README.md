@@ -105,6 +105,7 @@ Options:
   -k, --key <KEY>          PTT key: F1-F12 (default: F9)
   -l, --language <LANG>    Transcription language (default: en)
   -d, --max-duration <SEC> Max recording duration in seconds (default: 30)
+      --prompt-file <PATH> Vocabulary prompt (default: ~/.config/vype/prompt.txt if present)
   -h, --help               Print help
 ```
 
@@ -118,6 +119,16 @@ Options:
 | medium | 1.5 GB     | Better  | Slower  |
 | large  | 2.9 GB     | Best    | Slowest |
 | turbo  | 874 MB     | Near large | Fast (large-v3-turbo, q8_0) |
+
+### Vocabulary prompt
+
+Whisper often mishears jargon and names. Put the words you use in `~/.config/vype/prompt.txt`, written as a sentence, and restart `vyped`:
+
+```text
+We work on Hyprland, Rust, WebSocket relays, PRs and systemd units.
+```
+
+The text biases transcription toward those words and their spelling. Whisper uses at most the last 224 tokens. Use `--prompt-file` to point at another file.
 
 ### Examples
 
